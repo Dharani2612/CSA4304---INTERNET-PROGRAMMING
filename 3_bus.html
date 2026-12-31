@@ -1,0 +1,106 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GoRide Bus Booking</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Verdana,sans-serif;font-size:15px;background:#f5f7fa;color:#1c2430}
+header{background:#a4470f;color:#fff;padding:18px}header h1{margin:0 0 10px}
+nav button{background:#fff;color:#1c2430;margin:0 6px 6px 0}main{max-width:950px;margin:auto;padding:18px}
+input,select,textarea,button{font:inherit;padding:7px;margin:3px;border:1px solid #aab;border-radius:5px;max-width:100%}
+button{background:#a4470f;color:#fff;border:0;cursor:pointer}textarea{width:100%}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff}td,th{border:1px solid #d5dae3;padding:7px;text-align:left}
+.seats label{display:inline-block;width:58px;border:1px solid #aab;margin:2px;padding:4px;background:#fff}
+#msg{color:#06623b;font-weight:bold;min-height:20px}
+@media print{header,button{display:none}}
+</style></head><body><header><h1>GoRide Bus Booking</h1><nav id="nav"></nav></header><main><p id="msg" role="status"></p><div id="app"></div></main>
+<script>
+const C={"kind": "bus", "cols": ["Route", "Bus", "Category", "Time", "Price", "Seats"], "items": [["Chennai to Bengaluru", "GoRide Express", "Volvo", "07:00", 650, 30], ["Chennai to Madurai", "Night Rider", "Sleeper coach", "21:30", 950, 30]], "hint": "Search route, time or category", "info": "News: new night services added.\nSupport: help@example.com"}, L=C.kind=='library', T=C.kind=='train', H=C.kind=='hotel', SEAT=!L&&!H;
+const $=s=>document.querySelector(s), today=()=>new Date().toLocaleDateString('en-CA');
+const add=(d,n)=>{let x=new Date(d);x.setDate(x.getDate()+n);return x.toISOString().slice(0,10)};
+const days=(a,b)=>Math.round((new Date(b)-new Date(a))/864e5);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let db={users:[{u:'admin',p:'admin123',admin:1},{u:'student',p:'1234'}],items:C.items.map((v,i)=>({id:i+1,v})),recs:[],notes:[],mats:[[1,1,'Maths I notes'],[2,3,'Data Structures notes']],info:C.info,n:1000};
+if(L)db.recs.push({id:'R1000',user:'student',item:1,date:add(today(),-20),due:add(today(),-6),qty:1,status:'Issued',extra:0});
+try{db=JSON.parse(localStorage.getItem(C.kind))||db}catch(e){}
+let me=null,page='Search',q='',sel=null,edit=null;
+const save=()=>{try{localStorage.setItem(C.kind,JSON.stringify(db))}catch(e){}};
+const say=m=>{$('#msg').textContent=m};
+const go=p=>{page=p;sel=edit=null;say('');render()};
+const item=id=>db.items.find(x=>x.id==id), label=id=>item(id)?esc(item(id).v[0]+', '+item(id).v[1]):'Removed';
+const cap=it=>+it.v[it.v.length-1], price=it=>+it.v[it.v.length-2];
+const active=(id,date)=>db.recs.filter(r=>r.item==id&&!/Cancelled|Returned/.test(r.status)&&(L||r.date==date));
+const free=(it,date)=>cap(it)-active(it.id,date).reduce((a,r)=>a+(/RAC|Waiting/.test(r.status)?0:r.qty),0);
+const fine=r=>L?Math.max(0,days(r.due,r.returned||today()))*5+r.extra:0;
+const table=(head,rows)=>`<div class="wrap"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="12">No records yet</td></tr>'}</table></div>`;
+const inp=(n,ph,type='text',v='')=>`<input name="${n}" placeholder="${ph}" aria-label="${ph}" type="${type}" value="${esc(v)}" required>`;
+const form=(fn,body,btn)=>`<form onsubmit="${fn}(new FormData(this));return false">${body}<button>${btn}</button></form>`;
+const btn=(t,call)=>`<button type="button" onclick="${call}">${t}</button>`;
+
+function login(f){const x=db.users.find(a=>a.u==f.get('u')&&a.p==f.get('p'));if(!x)return say('Wrong username or password');me=x;go(x.admin?'Manage':'Search')}
+function register(f){if(db.users.some(a=>a.u==f.get('u')))return say('Username already taken');db.users.push({u:f.get('u'),p:f.get('p'),email:f.get('e')});save();say('Registered. You can log in now.')}
+function reset(f){const x=db.users.find(a=>a.u==f.get('u')&&!a.admin&&a.email==f.get('e'));if(!x)return say('No user with that username and email');x.p=f.get('p');save();say('Password changed')}
+function profile(f){me.email=f.get('e');me.p=f.get('p');db.users.find(a=>a.u==me.u).p=me.p;db.users.find(a=>a.u==me.u).email=me.email;save();say('Profile saved')}
+function search(f){q=f.get('q');render()}
+function pick(id){if(!me)return go('Login');sel={id,date:add(today(),5)};render()}
+function setDate(d){sel.date=d;render()}
+function book(f){
+ const it=item(sel.id),date=sel.date,seats=f.getAll('seat'),qty=SEAT?(T&&free(it,date)<=0?1:seats.length):+(f.get('qty')||1);
+ if(date<today())return say('Choose today or a later date');
+ if(!qty)return say('Select at least one seat');
+ let status=L?'Issued':'Confirmed';
+ if(free(it,date)<qty){if(!T)return say('Not enough availability');status=active(it.id,date).filter(r=>r.status=='RAC').length<2?'RAC':'Waiting list'}
+ const r={id:(T?'PNR':'R')+(++db.n),user:f.get('user')||me.u,item:it.id,date,qty,seats,status,extra:0,names:f.get('names')||''};
+ if(L){r.date=today();r.due=add(today(),14)}else r.paid=price(it)*qty;
+ db.recs.push(r);save();go(me.admin?'Bookings':'History');say(L?'Book issued, due '+r.due:`${status}. ID ${r.id}. Payment successful (demo) and confirmation email sent (demo).`)}
+function change(id){const r=db.recs.find(x=>x.id==id),d=$('#d'+id).value;
+ if(!d||d<today())return say('Choose a valid new date');
+ if(H&&!me.admin&&days(today(),r.date)<3)return say('Changes close 3 days before arrival');
+ if(d!=r.date&&free(item(r.item),d)<r.qty)return say('Not available on that date');
+ if(d!=r.date&&active(r.item,d).some(x=>x.seats.some(s=>r.seats.includes(s))))return say('Your seat is taken on that date');
+ r.date=d;save();render();say('Date updated')}
+function cancel(id){const r=db.recs.find(x=>x.id==id),left=days(today(),r.date);
+ if(!me.admin&&(H?left<3:left<0))return say(H?'Cancellation closes 3 days before arrival':'Journey date has passed');
+ const pct=left>=7?90:left>=3?75:50;r.status='Cancelled';r.refund=Math.round(r.paid*pct/100);save();render();say(`Cancelled. Refund ₹${r.refund} (${pct}%)`)}
+function ret(id){const r=db.recs.find(x=>x.id==id);r.returned=today();r.status='Returned';save();render();say('Returned. Fine ₹'+fine(r))}
+function addFine(id){db.recs.find(x=>x.id==id).extra+=+$('#f'+id).value||0;save();render()}
+function saveItem(f){const v=C.cols.map((c,i)=>f.get('c'+i));if(edit)item(edit).v=v;else db.items.push({id:++db.n,v});edit=null;save();render();say('Saved')}
+function del(id){if(active(id,null).length||db.recs.some(r=>r.item==id&&r.status!='Cancelled'&&r.status!='Returned'))return say('It has active bookings');db.items=db.items.filter(x=>x.id!=id);save();render()}
+function delUser(i){db.users.splice(i,1);save();render()}
+function note(f){db.notes.push([f.get('n'),f.get('m'),today()]);save();render();say('Thank you, your message was saved')}
+function saveInfo(f){db.info=f.get('t');save();say('Page updated')}
+function addMat(f){db.mats.push([f.get('y'),f.get('s'),f.get('t')]);save();render()}
+function delMat(i){db.mats.splice(i,1);save();render()}
+function pnr(f){const r=db.recs.find(x=>x.id==f.get('id').trim().toUpperCase());say(r?`${r.id}: ${r.status}`:'PNR not found')}
+function findMat(f){const y=f.get('y'),s=f.get('s');$('#mats').innerHTML=matTable(db.mats.filter(m=>m[0]==y&&m[1]==s))}
+const matTable=list=>table(['Year','Semester','Material',''],list.map(m=>[esc(m[0]),esc(m[1]),esc(m[2]),`<a download="${esc(m[2])}.txt" href="data:text/plain,${encodeURIComponent(m[2])}">Download</a>`+(me&&me.admin?btn('Delete',`delMat(${db.mats.indexOf(m)})`):'')]));
+
+function bookForm(){const it=item(sel.id),left=free(it,sel.date),taken=active(it.id,sel.date).flatMap(r=>r.seats||[]);
+ let h=`<h3>${L?'Issue':'Book'}: ${label(it.id)}</h3><p>${C.cols.map((c,i)=>c+': '+esc(it.v[i])).join(' | ')}</p>`;
+ let b='';
+ if(L)b=me.admin?`<select name="user">${db.users.filter(u=>!u.admin).map(u=>`<option>${esc(u.u)}</option>`).join('')}</select>`:'';
+ else{h+=`<label>Date <input type="date" min="${today()}" value="${sel.date}" onchange="setDate(this.value)"></label><p>Available: ${Math.max(0,left)}</p>`;
+  b=inp('names',H?'Guest name':'Passenger names and ages');
+  if(SEAT)b+='<div class="seats">'+Array.from({length:cap(it)},(_,i)=>`<label><input type="checkbox" name="seat" value="${i+1}" ${taken.includes(String(i+1))?'disabled':''}>${i+1}</label>`).join('')+'</div>';
+  else b+=inp('qty','Rooms','number',1).replace('<input','<input min="1"')+inp('g','Guests','number',2);
+  b+=`<p>Fare per ${H?'room':'seat'}: ₹${price(it)}</p><select name="pay"><option>UPI</option><option>Card</option>${T?'<option>Pay at counter</option>':''}</select>`}
+ return h+form('book',b,L?'Issue book':'Pay and book')}
+
+function render(){
+ const tabs=['Search',...(me?(me.admin?['Manage','Bookings','Users','Report','Edit info']:['History','Profile']):['Login']),...(L?['Materials']:[]),...(T?['PNR status']:[]),'Info','Contact'];
+ $('#nav').innerHTML=tabs.map(t=>btn(t,`go('${t}')`)).join('')+(me?btn('Logout',"me=null;go('Search')"):'');
+ let h=`<h2>${page}</h2>`;
+ if(page=='Search'){h+=sel?bookForm():form('search',`<input name="q" value="${esc(q)}" placeholder="${C.hint}" aria-label="Search">`,'Search')+table([...C.cols,''],db.items.filter(x=>x.v.join(' ').toLowerCase().includes(q.toLowerCase())).map(x=>[...x.v.map(esc),L&&free(x)<=0?'All issued':(L&&!(me&&me.admin))?'Ask librarian':btn(L?'Issue':'Book',`pick(${x.id})`)]))}
+ if(page=='Login')h+=form('login',inp('u','Username')+inp('p','Password','password'),'Log in')+'<p>Demo: admin / admin123 or student / 1234</p><h3>Register</h3>'+form('register',inp('u','Username')+inp('e','Email','email')+inp('p','Password','password'),'Register')+'<h3>Forgot password</h3>'+form('reset',inp('u','Username')+inp('e','Registered email','email')+inp('p','New password','password'),'Reset');
+ if(page=='History'||page=='Bookings'){const list=db.recs.filter(r=>me.admin||r.user==me.u);
+  h+=table(['ID','User','Item',L?'Issue date':'Date',L?'Due date':'Seats / qty','Status',L?'Fine':'Paid / refund','Action'],list.map(r=>{const open=!/Cancelled|Returned/.test(r.status);
+   const act=!open?'':L?(me.admin?btn('Return',`ret('${r.id}')`)+`<input id="f${r.id}" type="number" min="0" placeholder="Fine ₹" size="6">`+btn('Add fine',`addFine('${r.id}')`):''):`<input type="date" id="d${r.id}" value="${r.date}">`+btn('Change',`change('${r.id}')`)+btn('Cancel',`cancel('${r.id}')`);
+   return [r.id,esc(r.user),label(r.item),r.date,L?r.due:(r.seats.length?r.seats.join(', '):r.qty),r.status,L?'₹'+fine(r):`₹${r.paid}${r.refund!=null?' / ₹'+r.refund:''}`,act]}))+btn(L?'Print':'Print ticket','print()')}
+ if(page=='Profile')h+=form('profile',inp('e','Email','email',me.email||'')+inp('p','Password','password',me.p),'Save profile');
+ if(page=='Manage')h+=form('saveItem',C.cols.map((c,i)=>inp('c'+i,c,/Price|Seats|Rooms|Copies/.test(c)?'number':'text',edit?item(edit).v[i]:'')).join(''),edit?'Update':'Add')+table([...C.cols,''],db.items.map(x=>[...x.v.map(esc),btn('Edit',`edit=${x.id};render()`)+btn('Delete',`del(${x.id})`)]));
+ if(page=='Users')h+=table(['Username','Email',''],db.users.map((u,i)=>[esc(u.u),esc(u.email||'-'),u.admin?'Admin':btn('Delete',`delUser(${i})`)]));
+ if(page=='Report')h+=table(['Measure','Value'],[['Listings',db.items.length],['Users',db.users.length],['Total records',db.recs.length],['Cancelled',db.recs.filter(r=>r.status=='Cancelled').length],L?['Fines ₹',db.recs.reduce((a,r)=>a+fine(r),0)]:['Net revenue ₹',db.recs.reduce((a,r)=>a+r.paid-(r.refund||0),0)]])+'<h3>Messages</h3>'+table(['Name','Message','Date'],db.notes.map(n=>n.map(esc)));
+ if(page=='Edit info')h+=form('saveInfo',`<textarea name="t" rows="10">${esc(db.info)}</textarea>`,'Save page');
+ if(page=='Info')h+=`<p style="white-space:pre-line">${esc(db.info)}</p>`;
+ if(page=='Contact')h+=form('note',inp('n','Your name')+'<textarea name="m" placeholder="Message, review or comment" required></textarea>','Send')+table(['Name','Message','Date'],db.notes.map(n=>n.map(esc)));
+ if(page=='PNR status')h+=form('pnr',inp('id','PNR number'),'Check status');
+ if(page=='Materials')h+=form('findMat',inp('y','Year','number')+inp('s','Semester','number'),'Search')+(me&&me.admin?'<h3>Add material</h3>'+form('addMat',inp('y','Year','number')+inp('s','Semester','number')+inp('t','Title'),'Add'):'')+`<div id="mats">${matTable(db.mats)}</div>`;
+ $('#app').innerHTML=h}
+render();
+</script></body></html>
